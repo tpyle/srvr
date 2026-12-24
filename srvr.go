@@ -34,6 +34,9 @@
 //		panic(err)
 //	}
 //	server.Wait()
+//
+// Reusable components can be packaged as an [Option] that adds routes,
+// middleware, readiness checks and lifecycle hooks; see [Combine].
 package srvr
 
 import (
@@ -43,9 +46,11 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 
+	"github.com/gorilla/mux"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	logmanager "github.com/tpyle/log-manager/v3"
 	logmiddleware "github.com/tpyle/log-middleware/v3"
@@ -61,7 +66,8 @@ var ErrServerStopped = errors.New("srvr: server stopped")
 type state int
 
 const (
-	stateCreated state = iota
+	stateCreated  state = iota
+	stateStarting       // ports are bound and start hooks are running
 	stateStarted
 	stateStopped
 )
@@ -81,6 +87,12 @@ type Server struct {
 	internalAddr     net.Addr
 	externalAddr     net.Addr
 	shutdownComplete chan struct{} // closed when Shutdown returns; nil until it is called
+	startHooksDone   chan struct{} // closed when the start hooks have returned; nil until Start runs them
+
+	// runCtx is given to the start hooks. It is set with cancelRun before
+	// stateStarting and not changed afterwards.
+	runCtx    context.Context
+	cancelRun context.CancelFunc
 }
 
 // logger returns the configured logger, or [slog.Default] if none was set.
@@ -141,7 +153,11 @@ func Create(opts ...Option) *Server {
 		waitGroup: &sync.WaitGroup{},
 	}
 
+	if o.internalRouter == nil && len(o.internalRoutes) > 0 {
+		o.log().Warn("Ignoring internal routes because the internal server is disabled")
+	}
 	if o.internalRouter != nil {
+		var probes []*mux.Route
 		if o.logManager != nil && o.logLevel != nil {
 			lm := logmanager.NewSlog(o.logLevel, logmanager.WithOnChange(logmanager.SlogChangeLogger(o.logger)))
 			o.internalRouter.HandleFunc(o.logManager.Path, lm.GetLevelHandler).Methods("GET")
@@ -153,23 +169,31 @@ func Create(opts ...Option) *Server {
 			))
 		}
 		if o.livenessManager != nil {
-			o.internalRouter.HandleFunc(o.livenessManager.Path, server.livenessHandler).Methods("GET")
+			probes = append(probes, o.internalRouter.HandleFunc(o.livenessManager.Path, server.livenessHandler).Methods("GET"))
 		}
 		if o.readinessManager != nil {
-			o.internalRouter.HandleFunc(o.readinessManager.Path, server.readinessHandler).Methods("GET")
+			probes = append(probes, o.internalRouter.HandleFunc(o.readinessManager.Path, server.readinessHandler).Methods("GET"))
 		}
+		mountRoutes(o.internalRouter, o.internalRoutes)
 
 		var handler http.Handler = o.internalRouter
+		if len(o.internalMiddleware) > 0 {
+			handler = bypassMiddleware(o.internalRouter, wrapMiddleware(handler, o.internalMiddleware), probes)
+		}
 		if o.doLogInternalRouter {
 			handler = withRequestLogging(o, handler)
 		}
 		server.internalServer = server.newHTTPServer(o.internalPort, handler)
 	}
 
+	if o.externalRouter == nil && len(o.externalRoutes) > 0 {
+		o.externalRouter = mux.NewRouter()
+	}
 	if o.externalRouter != nil {
-		var handler http.Handler = o.externalRouter
+		mountRoutes(o.externalRouter, o.externalRoutes)
+		handler := wrapMiddleware(o.externalRouter, o.externalMiddleware)
 		if o.metricsManager != nil {
-			handler = newRequestMetrics(o.metricsRegisterer).instrument(o.externalRouter)
+			handler = newRequestMetrics(o.metricsRegisterer).instrument(o.externalRouter, handler)
 		}
 		if o.doLogExternalRouter {
 			handler = withRequestLogging(o, handler)
@@ -200,30 +224,71 @@ func (s *Server) newHTTPServer(port int, handler http.Handler) *http.Server {
 	}
 }
 
-// Start binds the internal and external ports, then serves each in its own
-// goroutine and returns. Use Wait() to block until the servers stop, or Run()
-// to start and wait in a single call.
+// Start binds the internal and external ports, runs the [WithOnStart] hooks,
+// then serves each port in its own goroutine and returns. Use Wait() to block
+// until the servers stop, or Run() to start and wait in a single call.
 //
 // If either port cannot be bound (for example, because it is in use), Start
-// closes anything it opened and returns the error; neither server runs. It
-// returns [ErrServerStarted] if the server is already running and
-// [ErrServerStopped] if it has been stopped.
+// closes anything it opened and returns the error; neither server runs, no
+// hooks have run, and Start can be called again. If a hook fails, the server
+// is stopped as by [Server.Stop] and cannot be started again.
+//
+// Start returns [ErrServerStarted] if the server is already starting or
+// running, and [ErrServerStopped] if it has been stopped, including by a call
+// to [Server.Shutdown] while the hooks were running.
 func (s *Server) Start() error {
+	internalLn, externalLn, err := s.bind()
+	if err != nil {
+		return err
+	}
+
+	// The hooks run without holding mu, so they can call InternalAddr and
+	// ExternalAddr.
+	hookErr := s.runStartHooks()
+
+	s.mu.Lock()
+	stopped := s.state == stateStopped
+	if hookErr == nil && !stopped {
+		if internalLn != nil {
+			s.serve("Internal", s.internalServer, internalLn)
+		}
+		if externalLn != nil {
+			s.serve("External", s.externalServer, externalLn)
+		}
+		s.state = stateStarted
+		s.mu.Unlock()
+		return nil
+	}
+	s.mu.Unlock()
+
+	for _, ln := range []net.Listener{internalLn, externalLn} {
+		if ln != nil {
+			_ = ln.Close()
+		}
+	}
+	if stopped {
+		return errors.Join(ErrServerStopped, hookErr)
+	}
+	return errors.Join(hookErr, s.Stop())
+}
+
+// bind opens the listeners and moves the server to stateStarting. A listener
+// is nil if its server is not configured.
+func (s *Server) bind() (internalLn, externalLn net.Listener, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	switch s.state {
-	case stateStarted:
-		return ErrServerStarted
+	case stateStarting, stateStarted:
+		return nil, nil, ErrServerStarted
 	case stateStopped:
-		return ErrServerStopped
+		return nil, nil, ErrServerStopped
 	}
 
-	var internalLn, externalLn net.Listener
 	if s.internalServer != nil {
 		ln, err := net.Listen("tcp", s.internalServer.Addr)
 		if err != nil {
-			return fmt.Errorf("srvr: starting internal server: %w", err)
+			return nil, nil, fmt.Errorf("srvr: starting internal server: %w", err)
 		}
 		internalLn = ln
 	}
@@ -233,21 +298,49 @@ func (s *Server) Start() error {
 			if internalLn != nil {
 				_ = internalLn.Close()
 			}
-			return fmt.Errorf("srvr: starting external server: %w", err)
+			return nil, nil, fmt.Errorf("srvr: starting external server: %w", err)
 		}
 		externalLn = ln
 	}
 
 	if internalLn != nil {
 		s.internalAddr = internalLn.Addr()
-		s.serve("Internal", s.internalServer, internalLn)
 	}
 	if externalLn != nil {
 		s.externalAddr = externalLn.Addr()
-		s.serve("External", s.externalServer, externalLn)
 	}
-	s.state = stateStarted
+	s.startHooksDone = make(chan struct{})
+	s.runCtx, s.cancelRun = context.WithCancel(context.Background())
+	s.state = stateStarting
+	return internalLn, externalLn, nil
+}
+
+// runStartHooks runs the start hooks in order until one fails or the server is
+// shut down.
+func (s *Server) runStartHooks() error {
+	defer close(s.startHooksDone)
+	for _, hook := range s.options.startHooks {
+		if s.runCtx.Err() != nil {
+			return nil
+		}
+		if err := hook(s.runCtx); err != nil {
+			return fmt.Errorf("srvr: start hook: %w", err)
+		}
+	}
 	return nil
+}
+
+// runShutdownHooks runs every shutdown hook in reverse order and joins their
+// errors.
+func (s *Server) runShutdownHooks(ctx context.Context) error {
+	var errs []error
+	for _, hook := range slices.Backward(s.options.shutdownHooks) {
+		if err := hook(ctx); err != nil {
+			s.logger().Warn("Shutdown hook failed", "err", err)
+			errs = append(errs, fmt.Errorf("srvr: shutdown hook: %w", err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // serve runs srv on ln in a goroutine tracked by the wait group.
@@ -319,18 +412,33 @@ func (s *Server) Stop() error {
 // connections are closed immediately and the context's error is returned.
 //
 // The internal server keeps serving probes and metrics while the external
-// server drains. Both servers are always shut down; errors from each are
-// joined. After Shutdown the Server cannot be started again.
+// server drains. Both servers are always shut down, then the
+// [WithOnShutdown] hooks run; errors from each are joined. After Shutdown the
+// Server cannot be started again.
+//
+// If start hooks are still running, their context is cancelled and Shutdown
+// waits for them to return, or for ctx to end, before the shutdown hooks run.
 func (s *Server) Shutdown(ctx context.Context) error {
 	s.mu.Lock()
+	starting := s.state == stateStarting
 	s.state = stateStopped
-	if s.shutdownComplete == nil {
+	cancelRun, startHooksDone := s.cancelRun, s.startHooksDone
+	first := s.shutdownComplete == nil
+	if first {
 		s.shutdownComplete = make(chan struct{})
 		defer close(s.shutdownComplete)
 	}
 	s.mu.Unlock()
 
-	var externalErr, internalErr error
+	if starting {
+		cancelRun()
+		select {
+		case <-startHooksDone:
+		case <-ctx.Done():
+		}
+	}
+
+	var externalErr, internalErr, hookErr error
 	if s.externalServer != nil {
 		externalErr = s.shutdown(ctx, "External", s.externalServer)
 	}
@@ -338,10 +446,17 @@ func (s *Server) Shutdown(ctx context.Context) error {
 		internalErr = s.shutdown(ctx, "Internal", s.internalServer)
 	}
 
+	if first {
+		if cancelRun != nil {
+			cancelRun()
+		}
+		hookErr = s.runShutdownHooks(ctx)
+	}
+
 	s.mu.Lock()
 	s.internalAddr, s.externalAddr = nil, nil
 	s.mu.Unlock()
-	return errors.Join(externalErr, internalErr)
+	return errors.Join(externalErr, internalErr, hookErr)
 }
 
 // shutdown drains srv until ctx ends, then closes whatever is left.

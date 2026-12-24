@@ -36,6 +36,7 @@ All are served on the internal port. Each path can be changed.
 | [Health Checks](Health-Checks.md) | Liveness, readiness checks, writing good checks |
 | [Metrics](Metrics.md) | Request metrics, example queries, custom registries |
 | [Server Lifecycle](Server-Lifecycle.md) | `Start`, `Run`, `Wait`, graceful `Stop`/`Shutdown`, signal handling, Kubernetes |
+| [Plugins](Plugins.md) | Packaging routes, middleware, checks and hooks as reusable options |
 | [Migrating to slog](Migrating-to-slog.md) | Upgrading from v0.1: slog, graceful shutdown, new metric names |
 
 Runnable programs are in the repository's
@@ -43,4 +44,5 @@ Runnable programs are in the repository's
 
 - `basic`: an API, all built-in endpoints, and runtime log level changes
 - `health`: readiness checks on a dependency, custom probe paths, extra internal routes
+- `plugin`: a reusable option with routes, middleware, a readiness check and a background job
 - `viper`: configuration from YAML and environment variables

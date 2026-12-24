@@ -40,7 +40,8 @@ match no route:
   without a path matcher (for example, one that only matches a host) is
   labelled with its name if it has one (`Route.Name`), or `unnamed`.
   Requests that match no route, which the router answers with 404 or 405,
-  are labelled `unmatched` (the `srvr.UnmatchedRoute` constant).
+  are labelled `unmatched` (the `srvr.UnmatchedRoute` constant). Requests
+  that middleware rejects are labelled with the route they would have reached.
 - `method` is the lower-case HTTP method (`get`, `post`, …). Non-standard
   methods are recorded as `unknown`.
 - `code` is the response status code.

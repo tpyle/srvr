@@ -14,13 +14,15 @@ routers. It does not open any ports.
 
 ## Start
 
-`Start` binds the internal and external ports, starts serving each in its own
+`Start` binds the internal and external ports, runs any
+[`WithOnStart` hooks](Plugins.md#lifecycle-hooks), starts serving each in its own
 goroutine, and returns. When it returns `nil`, both servers are accepting
 connections.
 
 If either port can't be bound, for example because it is already in use,
 `Start` closes anything it opened and returns the error. Neither server is
-running, and you can call `Start` again later.
+running, and you can call `Start` again later. If a start hook fails, the
+server is stopped instead and can't be started again.
 
 ```go
 if err := server.Start(); err != nil {
@@ -61,7 +63,8 @@ server:
    `Shutdown` returns the context's error, such as
    `context.DeadlineExceeded`.
 
-Both servers are always shut down; if both fail, their errors are joined.
+Both servers are always shut down, then any
+[`WithOnShutdown` hooks](Plugins.md#lifecycle-hooks) run. All errors are joined.
 
 `Stop()` is `Shutdown` with a timeout taken from `WithShutdownTimeout`
 (default 10 seconds, or the `srvr.shutdownTimeout` [Viper key](Viper.md)).

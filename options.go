@@ -3,6 +3,7 @@ package srvr
 import (
 	"context"
 	"log/slog"
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -81,6 +82,14 @@ type Options struct {
 	externalRouter      *mux.Router
 	doLogExternalRouter bool
 	readinessChecks     map[string]ReadinessCheckFunc
+
+	// The fields below accumulate across repeated options.
+	internalRoutes     []func(*mux.Router)
+	externalRoutes     []func(*mux.Router)
+	internalMiddleware []func(http.Handler) http.Handler
+	externalMiddleware []func(http.Handler) http.Handler
+	startHooks         []func(context.Context) error
+	shutdownHooks      []func(context.Context) error
 
 	// configWarnings holds invalid Viper values, logged by Create once the
 	// logger is known.

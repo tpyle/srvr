@@ -26,6 +26,8 @@ srvr requires Go 1.27 or newer.
   `/logging` to change the level of a running process.
 - **Graceful lifecycle**: `Start` reports port bind errors, and `Stop` lets
   in-flight requests finish before shutting down.
+- **Plugins**: package routes, middleware, readiness checks and lifecycle hooks
+  as a single reusable option.
 - **Configuration**: functional options, plus optional
   [Viper](https://github.com/spf13/viper) support for config files and
   environment variables.
@@ -76,6 +78,10 @@ curl -X POST localhost:8081/logging -H 'Content-Type: application/json' -d '{"le
 |---|---|
 | `WithExternalPort`, `WithInternalPort` | 8080, 8081 |
 | `WithExternalRouter`, `WithInternalRouter` | none (no external server), a new router |
+| `WithExternalRoutes`, `WithInternalRoutes` | none |
+| `WithExternalMiddleware`, `WithInternalMiddleware` | none |
+| `WithOnStart`, `WithOnShutdown` | no hooks |
+| `Combine(opts...)` | bundles options into one |
 | `WithReadinessCheck(name, check)` | no checks |
 | `WithLivenessManagement`, `WithReadinessManagement`, `WithMetricsRoute`, `WithLogManagement` | `/live`, `/ready`, `/metrics`, `/logging` |
 | `WithLogger(*slog.Logger)` | `slog.Default()` |
@@ -98,6 +104,7 @@ The [wiki](https://github.com/tpyle/srvr/wiki) covers:
 - [Health Checks](wiki/Health-Checks.md): liveness, readiness, writing checks
 - [Metrics](wiki/Metrics.md): request metrics, example queries, custom registries
 - [Server Lifecycle](wiki/Server-Lifecycle.md): `Start`, `Run`, `Wait`, graceful `Stop`/`Shutdown`
+- [Plugins](wiki/Plugins.md): packaging routes, middleware and hooks as reusable options
 - [Migrating to slog](wiki/Migrating-to-slog.md): upgrading from v0.1 (slog, graceful shutdown, new metric names)
 
 API reference: [pkg.go.dev/github.com/tpyle/srvr](https://pkg.go.dev/github.com/tpyle/srvr).
@@ -110,6 +117,7 @@ Runnable programs are in [`examples/`](examples):
 |---|---|
 | [`basic`](examples/basic) | An API, all built-in endpoints, changing the log level at runtime |
 | [`health`](examples/health) | Readiness checks on a dependency, custom probe paths, extra internal routes |
+| [`plugin`](examples/plugin) | A reusable option with routes, middleware, a readiness check and a background job |
 | [`viper`](examples/viper) | Configuration from YAML with environment variable overrides |
 
 ```bash

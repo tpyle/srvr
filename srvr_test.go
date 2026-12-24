@@ -238,6 +238,7 @@ func TestStartExternalOnly(t *testing.T) {
 	externalPort := getAvailablePort(t)
 
 	server := Create(
+		WithInternalRouter(nil),
 		WithExternalRouter(externalRouter),
 		WithExternalPort(externalPort),
 	)
@@ -257,7 +258,7 @@ func TestStartExternalOnly(t *testing.T) {
 }
 
 func TestStartNoServers(t *testing.T) {
-	server := Create()
+	server := Create(WithInternalRouter(nil))
 
 	err := server.Start()
 	if err != nil {
