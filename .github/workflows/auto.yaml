@@ -44,7 +44,7 @@ jobs:
         run: go test -race -coverprofile=coverage.out ./...
 
       - name: Lint
-        uses: golangci/golangci-lint-action@v10
+        uses: golangci/golangci-lint-action@v10.0.0
         with:
           version: v2.16.0
           working-directory: ${{ matrix.module }}
