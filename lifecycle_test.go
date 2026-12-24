@@ -338,7 +338,9 @@ func TestStopUsesShutdownTimeout(t *testing.T) {
 	if elapsed := time.Since(start); elapsed > 5*time.Second {
 		t.Errorf("Stop took %v, want about 50ms", elapsed)
 	}
-	<-result
+	if err := <-result; err == nil {
+		t.Error("request succeeded, want its connection closed at the deadline")
+	}
 	s.Wait()
 }
 

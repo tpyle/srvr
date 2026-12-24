@@ -44,9 +44,9 @@ jobs:
         run: go test -race -coverprofile=coverage.out ./...
 
       - name: Lint
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10
         with:
-          version: v2.14.0
+          version: v2.16.0
           working-directory: ${{ matrix.module }}
 
   # The trunk ruleset requires a check named "Test and Lint". This job reports
