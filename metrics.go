@@ -66,12 +66,24 @@ func register[T prometheus.Collector](reg prometheus.Registerer, c T) T {
 	panic(fmt.Sprintf("srvr: registering request metrics: %v", err))
 }
 
-// instrument wraps router, which must be the handler next wraps, so that each
+// instrument wraps next, which must pass requests on to router, so that each
 // request is recorded. The route label is the matched route's path template
 // (e.g. "/users/{id}"), which keeps label cardinality bounded, or
-// [UnmatchedRoute].
-func (m *requestMetrics) instrument(router *mux.Router) http.Handler {
+// [UnmatchedRoute]. Requests that middleware answers before the router's
+// handler runs are labelled with the route they would have reached.
+func (m *requestMetrics) instrument(router *mux.Router, next http.Handler) http.Handler {
 	router.Use(recordRoute)
+	labelled := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r)
+		rt, ok := r.Context().Value(routeKey{}).(*matchedRoute)
+		if !ok || rt.template != "" {
+			return
+		}
+		var match mux.RouteMatch
+		if router.Match(r, &match) && match.MatchErr == nil && match.Route != nil {
+			rt.template = routeLabel(match.Route)
+		}
+	})
 
 	routeOpt := promhttp.WithLabelFromCtx("route", func(ctx context.Context) string {
 		if rt, ok := ctx.Value(routeKey{}).(*matchedRoute); ok && rt.template != "" {
@@ -79,7 +91,7 @@ func (m *requestMetrics) instrument(router *mux.Router) http.Handler {
 		}
 		return UnmatchedRoute
 	})
-	h := promhttp.InstrumentHandlerInFlight(m.inFlight, router)
+	h := promhttp.InstrumentHandlerInFlight(m.inFlight, labelled)
 	h = promhttp.InstrumentHandlerCounter(m.requests, h, routeOpt)
 	h = promhttp.InstrumentHandlerDuration(m.duration, h, routeOpt)
 

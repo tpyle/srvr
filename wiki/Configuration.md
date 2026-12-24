@@ -28,12 +28,25 @@ exposing it in your Kubernetes Service or load balancer, or by firewalling it.
 
 | Option | Default | |
 |---|---|---|
-| `WithExternalRouter(*mux.Router)` | none | Your API routes. Without one, no external server is started. |
+| `WithExternalRouter(*mux.Router)` | none | Your API routes. Without this or `WithExternalRoutes`, no external server is started. |
 | `WithInternalRouter(*mux.Router)` | a new router | Extra internal-only routes. The built-in endpoints are added to it. Passing `nil` disables the internal server and all built-in endpoints. |
 
 `Create` adds routes, and to the external router a small middleware that
 records the matched route for metrics. Give each server its own router, and
 don't pass the same router to two `Create` calls.
+
+## Plugins
+
+These options add up when repeated instead of overriding each other. See
+[Plugins](Plugins.md) for ordering and details.
+
+| Option | |
+|---|---|
+| `WithExternalRoutes(func(*mux.Router))`, `WithInternalRoutes(func(*mux.Router))` | Add routes to a server |
+| `WithExternalMiddleware(...)`, `WithInternalMiddleware(...)` | Wrap a whole server, including unmatched requests; the internal probes are exempt |
+| `WithOnStart(func(context.Context) error)` | Run a hook before serving |
+| `WithOnShutdown(func(context.Context) error)` | Run a hook after draining |
+| `Combine(...Option)` | Bundle options into one |
 
 ## Built-in endpoint paths
 
