@@ -52,7 +52,6 @@ import (
 
 	"github.com/gorilla/mux"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
-	logmanager "github.com/tpyle/log-manager/v3"
 	logmiddleware "github.com/tpyle/log-middleware/v3"
 )
 
@@ -158,11 +157,6 @@ func Create(opts ...Option) *Server {
 	}
 	if o.internalRouter != nil {
 		var probes []*mux.Route
-		if o.logManager != nil && o.logLevel != nil {
-			lm := logmanager.NewSlog(o.logLevel, logmanager.WithOnChange(logmanager.SlogChangeLogger(o.logger)))
-			o.internalRouter.HandleFunc(o.logManager.Path, lm.GetLevelHandler).Methods("GET")
-			o.internalRouter.HandleFunc(o.logManager.Path, lm.SetLevelHandler).Methods("POST")
-		}
 		if o.metricsManager != nil {
 			o.internalRouter.Path(o.metricsManager.Path).Handler(promhttp.InstrumentMetricHandler(
 				o.metricsRegisterer, promhttp.HandlerFor(o.metricsGatherer, promhttp.HandlerOpts{}),

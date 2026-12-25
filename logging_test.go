@@ -163,6 +163,55 @@ func TestLogManagementEndpointCustomPath(t *testing.T) {
 	}
 }
 
+func TestLogManagementEndpointIgnoresOptionOrder(t *testing.T) {
+	l, buf := newTestLogger()
+	s := Create(WithLogLevel(new(slog.LevelVar)), WithLogManagement("/admin/log"), WithLogger(l), WithInternalLogging(false))
+
+	req := httptest.NewRequest(http.MethodPost, "/admin/log", strings.NewReader(`{"level":"debug"}`))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	s.internalServer.Handler.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("Expected status 200, got %d (%s)", w.Code, w.Body.String())
+	}
+	if findRecord(logRecords(t, buf), "log level changed") == nil {
+		t.Error("Expected level change to be logged with the logger from the later WithLogger")
+	}
+}
+
+func TestWithLogLevelLastWins(t *testing.T) {
+	first, last := new(slog.LevelVar), new(slog.LevelVar)
+	last.Set(slog.LevelError)
+
+	s := Create(WithLogLevel(first), WithLogLevel(last), WithInternalLogging(false))
+	w := httptest.NewRecorder()
+	s.internalServer.Handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/logging", nil))
+	if got := strings.TrimSpace(w.Body.String()); got != `{"level":"error"}` {
+		t.Errorf("Expected the last level to be served, got %q", got)
+	}
+
+	s = Create(WithLogLevel(first), WithLogLevel(nil), WithInternalLogging(false))
+	w = httptest.NewRecorder()
+	s.internalServer.Handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/logging", nil))
+	if w.Code != http.StatusNotFound {
+		t.Errorf("Expected WithLogLevel(nil) to remove the endpoint, got status %d", w.Code)
+	}
+}
+
+func TestLogManagementEndpointIsBehindInternalMiddleware(t *testing.T) {
+	s := Create(WithLogLevel(new(slog.LevelVar)), WithInternalLogging(false),
+		WithInternalMiddleware(func(http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusUnauthorized)
+			})
+		}))
+	w := httptest.NewRecorder()
+	s.internalServer.Handler.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/logging", nil))
+	if w.Code != http.StatusUnauthorized {
+		t.Errorf("Expected middleware to guard the endpoint, got status %d", w.Code)
+	}
+}
+
 func TestLogManagementEndpointRequiresLevel(t *testing.T) {
 	s := Create(WithInternalLogging(false))
 

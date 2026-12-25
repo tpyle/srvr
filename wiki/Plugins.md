@@ -42,6 +42,10 @@ The first matching route wins, in this order:
 A plugin therefore can't replace `/live`, but a catch-all on your own internal
 router can. Register internal catch-alls with `WithInternalRoutes` instead.
 
+`/logging` is itself a plugin route, added by `WithLogLevel`. Give
+`WithLogLevel` before any plugin with an internal catch-all, or the catch-all
+hides it.
+
 `WithExternalRoutes` starts the external server even without
 `WithExternalRouter`. If the internal server is disabled with
 `WithInternalRouter(nil)`, internal plugin routes are ignored with a warning.
@@ -61,6 +65,33 @@ and authentication. The first middleware given is the outermost.
 
 Middleware added with `Use` on the router you pass to `WithInternalRouter`
 runs for every matched route, including the probes.
+
+### Replacing request logging
+
+Request logging is built in rather than a plugin, so that it covers the probes
+and responses written by other middleware. To customise it, turn it off and
+add your own as the first middleware. This example reuses request IDs set by a
+proxy, which must overwrite any `X-Request-Id` sent by the client:
+
+```go
+logging := logmiddleware.NewSlog(logger, logmiddleware.WithRequestIDFromRequest(
+    logmiddleware.RequestIDFromHeader(
+        logmiddleware.RequestIDHeader,
+        logmiddleware.RequestIDGeneratorFunc(logmiddleware.UUIDRequestID),
+    ),
+))
+
+server := srvr.Create(
+    srvr.WithExternalLogging(false),
+    srvr.WithExternalMiddleware(logging.Handler), // before other middleware options
+    srvr.WithExternalRouter(router),
+)
+```
+
+Middleware given before it isn't logged and can't use `SlogFromContext`. The
+same works on the internal server with `WithInternalLogging(false)` and
+`WithInternalMiddleware`, except that the probes are no longer logged and get
+no request ID.
 
 ## Lifecycle hooks
 

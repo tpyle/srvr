@@ -19,7 +19,7 @@ internal operations server.
 - Handler order, outermost first: request logging, metrics (external only),
   middleware options, router.
 - Route order: the user's router, built-in endpoints, then plugin routes, each on
-  its own subrouter.
+  its own subrouter. `/logging` is a plugin route, added by `WithLogLevel`.
 - Internal middleware options bypass only the probes. `/logging` changes state,
   so it must stay behind them.
 - Hooks run without `Server.mu` held; `stateStarting` covers that window.
