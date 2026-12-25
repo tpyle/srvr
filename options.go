@@ -12,6 +12,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/spf13/cast"
 	"github.com/spf13/viper"
+	logmanager "github.com/tpyle/log-manager/v3"
 )
 
 // Option is a functional option for configuring a Server instance.
@@ -278,6 +279,10 @@ func WithLogger(l *slog.Logger) Option {
 // slog has no global level, so v must be the same LevelVar passed as
 // [slog.HandlerOptions.Level] to the handler(s) whose level should change at
 // runtime. Without this option the log management endpoint is not registered.
+// If it is given several times, the last level is used; nil removes the endpoint.
+//
+// The endpoint is added as by [WithInternalRoutes], so an earlier option whose
+// routes match its path hides it.
 //
 // Example:
 //
@@ -287,6 +292,19 @@ func WithLogger(l *slog.Logger) Option {
 func WithLogLevel(v *slog.LevelVar) Option {
 	return func(o *Options) {
 		o.logLevel = v
+		if v == nil {
+			return
+		}
+		// Options are read when Create registers the routes, so WithLogger
+		// and WithLogManagement can come after this option.
+		WithInternalRoutes(func(r *mux.Router) {
+			if o.logLevel != v {
+				return // replaced by a later WithLogLevel
+			}
+			lm := logmanager.NewSlog(v, logmanager.WithOnChange(logmanager.SlogChangeLogger(o.logger)))
+			r.HandleFunc(o.logManager.Path, lm.GetLevelHandler).Methods(http.MethodGet)
+			r.HandleFunc(o.logManager.Path, lm.SetLevelHandler).Methods(http.MethodPost)
+		})(o)
 	}
 }
 

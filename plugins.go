@@ -33,7 +33,8 @@ func Combine(opts ...Option) Option {
 // Each function gets its own subrouter, so middleware added to it with Use
 // applies only to the routes it registers. Routes are matched after the
 // router given to [WithInternalRouter] and the built-in endpoints, then in
-// option order, so they cannot replace a built-in endpoint.
+// option order, so they cannot replace a built-in endpoint. The endpoint added
+// by [WithLogLevel] counts as one of these routes, not as a built-in one.
 //
 // If the internal server is disabled with WithInternalRouter(nil), the
 // functions are not called and [Create] logs a warning.
